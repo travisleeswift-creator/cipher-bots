@@ -98,3 +98,9 @@ input[type=range]{width:100%;accent-color:var(--acc)}
 #setup .stepn{font:600 12px "Space Grotesk";letter-spacing:.14em;color:var(--acc)}
 #setup .wiz-art{width:100px;height:116px;margin:0 auto;display:block}
 #app.setup-on{display:none}
+
+#setup .err{color:#e24b4b;margin:10px 0;font:600 14px Inter,system-ui,sans-serif}
+#setup .progress{display:flex;align-items:center;gap:10px;margin:12px 0;color:var(--mute)}
+#setup .spin{width:18px;height:18px;border:2px solid var(--acc);border-right-color:transparent;border-radius:50%;animation:cbspin .7s linear infinite;flex:none}
+@keyframes cbspin{to{transform:rotate(360deg)}}
+#setup .roomid{font:700 16px "Space Grotesk",Inter,sans-serif;letter-spacing:.04em}

@@ -302,7 +302,7 @@ function modal(html) { const m = $('#modal'); m.innerHTML = `<div class="box" ro
 function closeModal() { $('#modal').hidden = true; $('#modal').innerHTML = ''; }
 function ask({ title, text = '', type = 'text', ok = 'OK', placeholder = '', value = '', noInput = false }) {
   return new Promise((res) => {
-    const m = modal(`<h2>${esc(title)}</h2><div class="small">${esc(text)}</div>${noInput ? '' : `<div class="field"><input id="mi" type="${type}" placeholder="${esc(placeholder)}" value="${esc(value)}" autocomplete="off" autocapitalize="off"></div>`}<div class="row"><button data-m="cancel">Cancel</button><button class="pri" data-m="ok">${esc(ok)}</button></div>`);
+    const m = modal(`<h2>${esc(title)}</h2><div class="small">${esc(text)}</div>${noInput ? '' : `<div class="field"><input id="mi" type="${type}" placeholder="${esc(placeholder)}" value="${esc(value)}" ${passFieldAttrs}></div>`}<div class="row"><button data-m="cancel">Cancel</button><button class="pri" data-m="ok">${esc(ok)}</button></div>`);
     const input = m.querySelector('#mi'); if (input) setTimeout(() => input.focus(), 30);
     const done = (v) => { closeModal(); res(v); };
     m.onclick = (e) => { const b = e.target.closest('[data-m]'); if (b) done(b.dataset.m === 'ok' ? (input ? input.value : true) : null); };
@@ -312,7 +312,7 @@ function ask({ title, text = '', type = 'text', ok = 'OK', placeholder = '', val
 async function ensurePass(why) {
   if (S.pass) return S.pass; if (S.asking) return null; S.asking = true;
   const v = await ask({ title: 'Team passphrase', text: why || 'Asked once per session. Stays on this device, never sent to the server.', type: 'password', ok: 'Unlock' });
-  S.asking = false; if (v && v.length >= 4) { S.pass = v; processPending(); resumeInAppBots(); publishJoinKey(); return v; }
+  S.asking = false; const pass = cleanPass(v); if (pass && pass.length >= 4) { S.pass = pass; processPending(); resumeInAppBots(); publishJoinKey(); return pass; }
   if (v) reply('Passphrase must be at least 4 characters.'); return null;
 }
 
@@ -369,9 +369,16 @@ async function poll() {
   if (!syncActive() || document.hidden) return;
   try {
     const r = await api(`msg?since=${S.since}&device=${S.deviceId}`); S.syncOk = true;
-    if (!S.since) { S.since = r.now; return; } // first poll: only learn the server clock, skip old messages
-    for (const m of r.msgs) { S.since = Math.max(S.since, m.ts); if (m.d === S.deviceId) continue; if (m.to && m.to !== 'all' && m.to.toLowerCase() !== myName().toLowerCase()) continue; S.pending.push(m); }
-    if (r.msgs.length) processPending();
+    const mine = (m) => !(m.d === S.deviceId) && !(m.to && m.to !== 'all' && m.to.toLowerCase() !== myName().toLowerCase());
+    if (!S.since) {
+      // First poll after opening or joining: show the latest team message (do not skip the room's history entirely).
+      S.since = r.now || Date.now();
+      const kept = (r.msgs || []).filter(mine);
+      if (kept.length) { const last = kept[kept.length - 1]; S.since = Math.max(S.since, last.ts); S.pending.push(last); processPending(); }
+      return;
+    }
+    for (const m of r.msgs) { S.since = Math.max(S.since, m.ts); if (mine(m)) S.pending.push(m); }
+    if (S.pending.length) processPending();
   } catch { S.syncOk = false; renderTop(); }
 }
 async function processPending() {
@@ -561,12 +568,12 @@ async function createTeam() {
 }
 async function joinTeam(id) {
   if (S.st.ownerRoom !== id) { /* joining another room: keep own owner token in case we return, but do not claim */ }
-  S.st.room = id; S.st.sync = true; S.st.setupDone = true;
+  S.st.room = id; S.st.sync = true; S.st.setupDone = true; S.st.pendingJoin = '';
   if (S.st.mode === 'single') S.st.mode = 'group';
   if (!S.st.name) S.st.name = 'Me';
   S.loggedIn = true; persist(); restartSync(); render();
   if (isOwner()) loadBots();
-  reply('Paired with the room. Enter the passphrase if you have not already.');
+  reply(S.pass ? 'Paired with the room. Messages open with your passphrase.' : 'Paired with the room. Enter the passphrase if you have not already.');
 }
 function leaveTeam() {
   stopInAppBots();
@@ -642,12 +649,99 @@ async function addCipherBot() {
   finally { S.addingBot = false; render(); }
 }
 
+
+const passFieldAttrs = 'autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="text"';
+function cleanPass(s) { return String(s || '').replace(/\u00a0/g, ' ').trim(); }
+
+async function verifyRoomPass(room, pass) {
+  const p = cleanPass(pass);
+  if (!p || p.length < 4) return { ok: false, error: 'short' };
+  try {
+    const r = await fetch('/api/room/' + room + '/msg?since=0');
+    if (!r.ok) return { ok: false, error: r.status >= 500 ? 'network' : 'room' };
+    const data = await r.json().catch(() => ({}));
+    const msgs = data.msgs || [];
+    if (msgs.length) {
+      try { await C.decryptCode(msgs[msgs.length - 1].code, p); return { ok: true }; }
+      catch { return { ok: false, error: 'passphrase' }; }
+    }
+    const ch = await fetch('/api/room/' + room + '/self-join', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ step: 'challenge' }) });
+    if (ch.status === 404) return { ok: false, error: 'room' };
+    if (ch.status === 409) return { ok: true }; // room exists but has no check material yet
+    if (!ch.ok) return { ok: false, error: 'network' };
+    const j = await ch.json().catch(() => ({}));
+    if (j.wrapped) {
+      try { await C.decryptBytes(j.wrapped, p); return { ok: true }; }
+      catch { return { ok: false, error: 'passphrase' }; }
+    }
+    return { ok: true };
+  } catch { return { ok: false, error: 'network' }; }
+}
+function passError(kind) {
+  return ({
+    passphrase: 'Wrong passphrase. Check it and try again. It is not in the invite link.',
+    room: 'That room was not found. Check the invite link.',
+    network: "Couldn't reach the room. Check your connection and try again.",
+    short: 'Passphrase must be at least 4 characters.',
+  })[kind] || "Couldn't join the room. Try again.";
+}
+function readPairId() {
+  const h = String(location.hash || '');
+  const m = /^#(?:pair|room)=([a-z0-9]{10})/i.exec(h);
+  return m ? m[1].toLowerCase() : '';
+}
+function setSetupBusy(on, label) {
+  const btn = $('#setup [data-wiz="start"], #setup [data-wiz="pairgo"]');
+  const prog = $('#setup-progress');
+  const err = $('#setup-err');
+  if (err) err.hidden = true;
+  if (btn) btn.disabled = !!on;
+  if (prog) { prog.hidden = !on; const lab = prog.querySelector('.setup-progress-label'); if (lab && label) lab.textContent = label; }
+}
+function showSetupErr(msg) {
+  const err = $('#setup-err');
+  if (err) { err.hidden = !msg; err.textContent = msg || ''; }
+  else if (msg) reply(msg);
+}
+
+async function completePair(room, pass, name) {
+  const n = String(name || '').trim().slice(0, 24);
+  if (n) S.st.name = n;
+  if (!S.st.name) S.st.name = 'Me';
+  setSetupBusy(true, 'Checking the passphrase…');
+  const v = await verifyRoomPass(room, pass);
+  if (!v.ok) { setSetupBusy(false); showSetupErr(passError(v.error)); return false; }
+  S.pass = cleanPass(pass);
+  setSetupBusy(true, 'Joining the team…');
+  try { await joinTeam(room); closeSetup(); render(); return true; }
+  catch { setSetupBusy(false); showSetupErr(passError('network')); return false; }
+}
+
 function needsSetup() { if (new URLSearchParams(location.search).get('ready') === '1') return false; return !S.st.setupDone && !S.st.room; }
 let wizPass = '';
 function openSetup(step, joinId) {
   S.wiz = step || 1;
   if (joinId) { S.wizJoin = true; S.st.pendingJoin = joinId; }
+  if (joinId && (step === 2 || step === 3 || step === 'pair')) { renderPairSetup(joinId); return; }
   renderSetup();
+}
+function openPairSetup(roomId) { renderPairSetup(roomId); }
+function renderPairSetup(roomId) {
+  const el = $('#setup'); if (!el) return;
+  const id = String(roomId || S.st.pendingJoin || '').toLowerCase();
+  S.wizJoin = true; S.st.pendingJoin = id; S.wiz = 3;
+  $('#app').classList.add('setup-on');
+  el.hidden = false;
+  const name = S.st.name || '';
+  el.innerHTML = `<img class="wiz-art" src="/icon.svg" alt="" width="100" height="100"><div class="hero"><div class="sub">Cipher Bots</div></div>
+    <div class="stepn">JOIN A TEAM</div><div class="big">You have an invite link</div>
+    <div class="small">This link is for room <span class="roomid">${esc(id)}</span>. Enter the name the team should call you, then the passphrase you were told — it is not in the link.</div>
+    <div class="field"><label>Display name</label><input type="text" id="wiz-name" maxlength="24" value="${esc(name)}" placeholder="Your name" autocapitalize="words" autocomplete="off"></div>
+    <div class="field"><label>Passphrase</label><input type="password" id="wiz-pass" value="" ${passFieldAttrs} placeholder="The passphrase you were told"></div>
+    <p class="err" id="setup-err" hidden></p>
+    <div class="progress" id="setup-progress" hidden><span class="spin" aria-hidden="true"></span><span class="setup-progress-label">Checking the passphrase…</span></div>
+    <div class="row"><button class="pri" data-wiz="pairgo">Join this team</button></div>`;
+  setTimeout(() => $('#wiz-pass')?.focus(), 50);
 }
 function closeSetup() { const el = $('#setup'); if (el) { el.hidden = true; el.innerHTML = ''; } $('#app').classList.remove('setup-on'); }
 function renderSetup() {
@@ -670,8 +764,10 @@ function renderSetup() {
     <div class="row"><button data-wiz="back1">Back</button></div>`;
   const step3 = `<div class="stepn">STEP 3 OF 3</div><div class="big">Set the team passphrase</div>
     <div class="small">${S.wizJoin ? 'Type the passphrase your teammate told you. It is not in the invite link. It stays on this phone and is never sent to the server (at least 4 characters).' : 'Choose a new passphrase for this team. Do not use one from a guide or a demo. Share it only with your team, never in the invite link. It stays on this phone and is never sent to the server (at least 4 characters).'}</div>
-    <div class="field"><label>Passphrase</label><input type="password" id="wiz-pass" value="" autocomplete="new-password" autocapitalize="off" placeholder="${S.wizJoin ? 'The passphrase you were told' : 'Type a new passphrase'}"></div>
+    <div class="field"><label>Passphrase</label><input type="password" id="wiz-pass" value="" ${passFieldAttrs} placeholder="${S.wizJoin ? 'The passphrase you were told' : 'Type a new passphrase'}"></div>
     ${S.wizJoin ? '' : '<div class="row"><button type="button" data-wiz="genpass">Make one for me</button></div>'}
+    <p class="err" id="setup-err" hidden></p>
+    <div class="progress" id="setup-progress" hidden><span class="spin" aria-hidden="true"></span><span class="setup-progress-label">Checking the passphrase…</span></div>
     <div class="row"><button class="pri" data-wiz="start">Start</button></div>
     <div class="row"><button data-wiz="back2">Back</button></div>`;
   el.innerHTML = `<img class="wiz-art" src="/icon.svg" alt="" width="100" height="100"><div class="hero"><div class="sub">CipherSync V.2</div></div>${S.wiz === 1 ? step1 : S.wiz === 2 ? step2 : step3}`;
@@ -685,12 +781,23 @@ document.addEventListener('click', async (e) => {
   if (a === 'genpass') { const el = $('#wiz-pass'); if (el) { el.type = 'text'; el.value = suggestPass(); el.focus(); el.select(); } return; }
   if (a === 'create') { S.wizJoin = false; S.st.pendingJoin = ''; wizPass = ''; S.wiz = 3; renderSetup(); return; }
   if (a === 'join') { const v = ($('#wiz-join')?.value || '').trim().toLowerCase(); if (!/^[a-z0-9]{10}$/.test(v)) { const box = $('#wiz-join'); if (box) box.setAttribute('placeholder', 'Need a 10-character room id'); return; } S.wizJoin = true; S.st.pendingJoin = v; S.wiz = 3; renderSetup(); return; }
+  if (a === 'pairgo') {
+    const name = ($('#wiz-name')?.value || '').trim();
+    const pass = cleanPass($('#wiz-pass')?.value);
+    if (pass.length < 4) { showSetupErr(passError('short')); return; }
+    const room = S.st.pendingJoin || '';
+    if (!/^[a-z0-9]{10}$/.test(room)) { showSetupErr(passError('room')); return; }
+    await completePair(room, pass, name);
+    return;
+  }
   if (a === 'start') {
-    const pass = ($('#wiz-pass')?.value || '').trim();
-    if (pass.length < 4) return;
+    const pass = cleanPass($('#wiz-pass')?.value);
+    if (pass.length < 4) { showSetupErr(passError('short')); return; }
+    if (S.wizJoin && S.st.pendingJoin) { await completePair(S.st.pendingJoin, pass, S.st.name); return; }
     S.pass = pass; wizPass = pass;
-    if (S.wizJoin && S.st.pendingJoin) { await joinTeam(S.st.pendingJoin); closeSetup(); render(); return; }
-    await createTeam(); closeSetup(); render();
+    setSetupBusy(true, 'Creating your team…');
+    try { await createTeam(); closeSetup(); render(); }
+    catch { setSetupBusy(false); showSetupErr(passError('network')); }
   }
 });
 
@@ -721,7 +828,15 @@ document.addEventListener('click', async (e) => {
     case 'theme-dark': return run('dark mode'); case 'theme-light': return run('light mode'); case 'theme-hc': return run('high contrast'); case 'theme-normal': return run('normal theme');
     case 'rec-toggle': return run(S.st.recEnabled ? 'disable recording' : 'enable recording');
     case 'create-team': return createTeam();
-    case 'join-team': { const v = ($('#joinid').value || '').trim().toLowerCase(); if (!/^[a-z0-9]{10}$/.test(v)) return reply('Room id is 10 letters and digits.'); return joinTeam(v); }
+    case 'join-team': {
+      const v = ($('#joinid').value || '').trim().toLowerCase();
+      if (!/^[a-z0-9]{10}$/.test(v)) return reply('Room id is 10 letters and digits.');
+      const p = S.pass || await ensurePass('Enter the team passphrase to pair. It is not in the invite link.');
+      if (!p) return;
+      const chk = await verifyRoomPass(v, p);
+      if (!chk.ok) return reply(passError(chk.error));
+      return joinTeam(v);
+    }
     case 'leave': return leaveTeam();
     case 'copy-invite': return reply((await copyText(inviteUrl())) ? 'Invite link copied. No passphrase inside.' : "Couldn't copy the link.");
     case 'add-bot': return addCipherBot();
@@ -750,26 +865,33 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---------- boot
+function applyPairLinkFromLocation() {
+  const pairId = readPairId();
+  if (!pairId) return false;
+  // The invite link always wins, even if this phone already has another room saved,
+  // and even if the app was already open when the #pair= hash arrived.
+  S.st.pendingJoin = pairId;
+  persist();
+  history.replaceState(null, '', location.pathname);
+  if (S.st.room === pairId && S.st.setupDone && S.pass) { restartSync(); return true; }
+  openPairSetup(pairId);
+  return true;
+}
+window.addEventListener('hashchange', () => { applyPairLinkFromLocation(); });
 function boot() {
   render(); applyVol();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   reply('CipherSync V.2 ready. Type Help for the 5 states.');
   const h = location.hash;
   if (h.startsWith('#c=')) { const code = h.slice(1); history.replaceState(null, '', location.pathname); setTimeout(async () => { const r = await openCode(code); if (r) { reply(r.msg || r.title); play({ revealAll: false }); } }, 200); }
-  else if (h.startsWith('#room=') || h.startsWith('#pair=')) {
-    const id = h.replace(/^#(?:room|pair)=/, '').slice(0, 10).toLowerCase();
-    history.replaceState(null, '', location.pathname);
-    if (/^[a-z0-9]{10}$/.test(id) && id !== S.st.room) {
-      if (!S.st.setupDone) { S.st.pendingJoin = id; openSetup(2, id); }
-      else setTimeout(async () => {
-        const v = await ask({ title: 'Pair with this room?', text: `Room ${id}. You will still need the team passphrase, shared separately.`, ok: 'Pair', noInput: true });
-        if (v) joinTeam(id);
-      }, 200);
-    }
+  else if (applyPairLinkFromLocation()) { /* invite link takes over */ }
+  else if (S.st.pendingJoin && !S.st.setupDone) {
+    openPairSetup(S.st.pendingJoin);
+  } else {
+    restartSync();
+    if (needsSetup() && !S.st.pendingJoin) openSetup(1);
+    else if (!needsSetup()) resumeInAppBots();
   }
-  restartSync();
-  if (needsSetup() && !S.st.pendingJoin) openSetup(1);
-  else if (!needsSetup()) resumeInAppBots();
 }
 window.__cs = { S, run, C, addCipherBot, inviteUrl, onlineLabel };
 boot();
