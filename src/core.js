@@ -106,6 +106,62 @@ export async function decryptCode(code, pass) {
   } catch { throw new CodeError("Can't open this code."); }
 }
 
+
+// ---- Relay self-join material. A P-256 keypair is made on the device. The private
+// key is wrapped with the team passphrase (same AES-GCM / PBKDF2 as song codes) and
+// stored on the server next to the public key. The server can check a signature
+// without ever seeing the passphrase or the private key.
+export const JOIN_WRAP_PREFIX = 'CBj1.';
+const ECDSA = { name: 'ECDSA', namedCurve: 'P-256' };
+const ECDSA_SIGN = { name: 'ECDSA', hash: 'SHA-256' };
+
+export async function encryptBytes(plain, pass) {
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveKey(pass, salt, ['encrypt']);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain));
+  const out = new Uint8Array(1 + 16 + 12 + ct.length); out[0] = 2; out.set(salt, 1); out.set(iv, 17); out.set(ct, 29);
+  return JOIN_WRAP_PREFIX + b64uEnc(out);
+}
+export async function decryptBytes(blob, pass) {
+  const s = String(blob || '');
+  if (!s.startsWith(JOIN_WRAP_PREFIX)) throw new CodeError("Can't open this code.");
+  let bytes; try { bytes = b64uDec(s.slice(JOIN_WRAP_PREFIX.length)); } catch { throw new CodeError("Can't open this code."); }
+  if (bytes.length < 29 + 16 || bytes[0] !== 2) throw new CodeError("Can't open this code.");
+  try {
+    const key = await deriveKey(pass, bytes.slice(1, 17), ['decrypt']);
+    return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.slice(17, 29) }, key, bytes.slice(29)));
+  } catch { throw new CodeError("Can't open this code."); }
+}
+
+export async function makeJoinMaterial(pass) {
+  if (!pass || String(pass).length < 4) throw new Error('Passphrase required.');
+  const kp = await crypto.subtle.generateKey(ECDSA, true, ['sign', 'verify']);
+  const publicJwk = await crypto.subtle.exportKey('jwk', kp.publicKey);
+  const privateJwk = await crypto.subtle.exportKey('jwk', kp.privateKey);
+  const wrapped = await encryptBytes(new TextEncoder().encode(JSON.stringify(privateJwk)), pass);
+  return { alg: 'ECDSA-P256', publicJwk: { kty: 'EC', crv: 'P-256', x: publicJwk.x, y: publicJwk.y }, wrapped };
+}
+
+export function joinProofBytes(room, nonce, name) {
+  return new TextEncoder().encode(`self-join-v1|${room}|${nonce}|${name}`);
+}
+
+export async function signJoinProof(wrapped, pass, room, nonce, name) {
+  const raw = await decryptBytes(wrapped, pass);
+  let jwk; try { jwk = JSON.parse(new TextDecoder().decode(raw)); } catch { throw new CodeError("Can't open this code."); }
+  const key = await crypto.subtle.importKey('jwk', jwk, ECDSA, false, ['sign']);
+  const sig = new Uint8Array(await crypto.subtle.sign(ECDSA_SIGN, key, joinProofBytes(room, nonce, name)));
+  return b64uEnc(sig);
+}
+
+export async function verifyJoinProof(publicJwk, room, nonce, name, sigB64) {
+  try {
+    if (!publicJwk || publicJwk.kty !== 'EC' || publicJwk.crv !== 'P-256' || !publicJwk.x || !publicJwk.y || publicJwk.d) return false;
+    const key = await crypto.subtle.importKey('jwk', { kty: 'EC', crv: 'P-256', x: publicJwk.x, y: publicJwk.y }, ECDSA, false, ['verify']);
+    return await crypto.subtle.verify(ECDSA_SIGN, key, b64uDec(String(sigB64 || '')), joinProofBytes(room, nonce, name));
+  } catch { return false; }
+}
+
 // ---- Standard MIDI File (D12). Type 0, 480 ticks per quarter, one note per token, letters as lyric events.
 const PPQ = 480;
 const vlq = (n) => { const b = [n & 127]; while ((n >>= 7)) b.unshift((n & 127) | 128); return b; };

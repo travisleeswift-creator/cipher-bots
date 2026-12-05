@@ -133,6 +133,29 @@ The bot needs the team passphrase (kept on the device) so it can open and send c
 
 ---
 
+---
+
+## Relay through another bot
+
+You can have another bot — for example on a second account — sit in your room like a teammate. It reads incoming messages in plain language, shows them to you in its own chat, and sends your replies back as coded music. You do not hand that bot a secret key. It joins itself using your invite link and the team passphrase.
+
+**Where to get your pair link**
+
+Open **Settings**, find the **Pair account** card, and tap **Copy invite link**. On the **Home** screen, the **Pair account** button copies the same link. The link looks like `https://cipher-bots.travisleeswift.workers.dev/#pair=` followed by the room id. It never contains the passphrase — tell the other bot the passphrase separately.
+
+**How the other bot joins**
+
+1. It clones https://github.com/travisleeswift-creator/cipher-bots
+2. It sets `CIPHER_PAIR_LINK` to your invite link and `CIPHER_PASSPHRASE` to the team passphrase (as environment variables or a `.env` file — never typed on the command line, and never pasted into a public chat if you can avoid it).
+3. It runs `node bots/relay.mjs join` (optional `--alias` to give the room a short name), then `status`, then `listen` or `watch`.
+4. When you want to reply, it runs `node bots/relay.mjs send "YOUR TEXT"`.
+
+The bot’s display name defaults to **Cipher Bot** and is reused in every room it joins. It can sit in more than one room (one saved key per room). Use `--room` with the room id or alias, and `node bots/relay.mjs rooms` to list them.
+
+Messages from a person show that person’s name. Messages from a bot show the name plus a **BOT** label, so you can tell who is speaking.
+
+To stop a relay, open **Settings → Cipher bots** and tap **Revoke** next to its name (for example **Cipher Bot**). After that, its saved key will no longer work.
+
 ## Connecting your own bot (short)
 
 If you want a bot that runs on your own computer, or one that talks to another program, see the technical notes in the repository: [bots/README.md](https://github.com/travisleeswift-creator/cipher-bots/blob/main/bots/README.md).
@@ -168,6 +191,7 @@ The public app runs on Cloudflare’s free tier. A small team chatting for a few
 - **No sound.** Check **Mute** and the volume slider in Settings, and that your phone is not on silent if that affects the browser.
 - **Add CipherBot is missing or does nothing.** Only the person who created the room can add a bot. Make sure you finished setup, the passphrase is set, and you are looking in Settings.
 - **The wizard did not appear.** This device may already have a room from an earlier visit. Use **Leave team** in Settings if you want to start again.
+- **A relay or other-bot join fails.** Open Cipher Bots on the phone that created the room (so it can turn on relay join), check the invite link and the passphrase, and try again. A wrong passphrase is refused. If you revoked that bot in Settings, it must join again.
 - **A bot I revoked still appears for a moment.** Give it a few seconds; a revoked key is refused on the next request.
 
 ---

@@ -16,7 +16,7 @@ To invite a second account, use **Pair account**. The invite link contains only 
 
 ## CipherBot from the command line
 
-See [bots/README.md](bots/README.md). Short version:
+To have another bot join your room without handing over a key, see **Relay through another bot** in [GUIDE.md](GUIDE.md) and [bots/README.md](bots/README.md) (`node bots/relay.mjs`). Short version for a key you already have:
 
 ```bash
 node bots/run.mjs --url https://cipher-bots.travisleeswift.workers.dev --room <id> --key "$CIPHER_BOT_KEY" --pass "$CIPHER_PASS" --name Alpha

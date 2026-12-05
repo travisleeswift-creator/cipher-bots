@@ -13,7 +13,7 @@ const S = {
   deviceId: saved.deviceId || crypto.randomUUID().replace(/-/g, '').slice(0, 16),
   st: Object.assign({ mute: false, volume: 80, sync: true, mode: 'group', theme: 'dark', recEnabled: true, name: '', room: '', bugs: [], feedback: [], setupDone: false, ownerKey: '', ownerRoom: '' }, saved.st || {}),
   lib: saved.lib || [], filter: { q: '', genre: '', artist: '' }, loggedIn: true,
-  feed: [], bots: [], fromBot: false, fromName: '', inBots: [], wiz: 1, wizJoin: false, addingBot: false,
+  feed: [], bots: [], fromBot: false, fromName: '', inBots: [], wiz: 1, wizJoin: false, addingBot: false, joinPublished: false,
 };
 const persist = () => localStorage.setItem(LS, JSON.stringify({ deviceId: S.deviceId, st: S.st, lib: S.lib }));
 const myName = () => S.st.name || 'Me';
@@ -312,7 +312,7 @@ function ask({ title, text = '', type = 'text', ok = 'OK', placeholder = '', val
 async function ensurePass(why) {
   if (S.pass) return S.pass; if (S.asking) return null; S.asking = true;
   const v = await ask({ title: 'Team passphrase', text: why || 'Asked once per session. Stays on this device, never sent to the server.', type: 'password', ok: 'Unlock' });
-  S.asking = false; if (v && v.length >= 4) { S.pass = v; processPending(); resumeInAppBots(); return v; }
+  S.asking = false; if (v && v.length >= 4) { S.pass = v; processPending(); resumeInAppBots(); publishJoinKey(); return v; }
   if (v) reply('Passphrase must be at least 4 characters.'); return null;
 }
 
@@ -391,7 +391,7 @@ async function processPending() {
     catch { reply("Team message arrived but can't be opened. Check the passphrase."); }
   }
 }
-function restartSync() { clearInterval(pollT); clearInterval(pingT); S.since = 0; S.online = 0; S.people = 0; S.botsOnline = 0; S.names = []; S.members = []; S.syncOk = null; if (syncActive()) { ping(); poll(); pollT = setInterval(poll, 3000); pingT = setInterval(ping, 15000); } renderTop(); }
+function restartSync() { clearInterval(pollT); clearInterval(pingT); S.since = 0; S.online = 0; S.people = 0; S.botsOnline = 0; S.names = []; S.members = []; S.syncOk = null; if (syncActive()) { ping(); poll(); pollT = setInterval(poll, 3000); pingT = setInterval(ping, 15000); if (isOwner() && S.pass) publishJoinKey(); } renderTop(); }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && syncActive()) { ping(); poll(); } });
 function softRefresh() { /* refresh just the home/settings room text without stealing focus */ if (document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return; render(); }
 async function postMsg(to = 'all') {
@@ -523,6 +523,26 @@ function helpModal() {
 }
 
 
+
+async function publishJoinKey() {
+  if (!isOwner() || !S.pass || !S.st.room) return;
+  if (S.joinPublished) return;
+  try {
+    const chk = await fetch('/api/room/' + S.st.room + '/join-key');
+    if (chk.ok) {
+      const j = await chk.json();
+      if (j && j.enabled) { S.joinPublished = true; return; }
+    }
+    const mat = await C.makeJoinMaterial(S.pass);
+    const r = await fetch('/api/room/' + S.st.room + '/join-key', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + S.st.ownerKey, 'content-type': 'application/json' },
+      body: JSON.stringify({ alg: mat.alg, publicJwk: mat.publicJwk, wrapped: mat.wrapped }),
+    });
+    if (r.ok) S.joinPublished = true;
+  } catch { /* ignore; relay join can wait until the next open */ }
+}
+
 // ---------- rooms, pairing, in-app CipherBot, setup wizard
 async function claimRoom(id, ownerKey) {
   const r = await fetch(`/api/room/${id}/claim`, { method: 'POST', headers: { authorization: 'Bearer ' + ownerKey, 'content-type': 'application/json' }, body: '{}' });
@@ -535,7 +555,8 @@ async function createTeam() {
   S.st.ownerKey = owner; S.st.ownerRoom = id; S.st.room = id; S.st.sync = true; S.st.setupDone = true;
   if (S.st.mode === 'single') S.st.mode = 'group';
   if (!S.st.name) S.st.name = 'Me';
-  S.loggedIn = true; persist(); restartSync(); render();
+  S.loggedIn = true; persist(); S.joinPublished = false; restartSync(); render();
+  publishJoinKey();
   reply('Team created. Use Pair account to invite the other person. Share the passphrase separately.');
 }
 async function joinTeam(id) {

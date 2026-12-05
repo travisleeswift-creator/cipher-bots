@@ -47,3 +47,31 @@ What it would need:
 ## Pairing two phone accounts
 
 In Settings, use **Pair account**. The invite link contains only the room id. Share the passphrase separately. Both accounts then see the same letters at the same time. A CipherBot in that room shows up as **BOT** in the feed and in the online count (for example `2 people, 1 bot online`).
+
+
+## Relay through another bot
+
+A second bot account can join your room without being handed a bot key. It proves it knows the team passphrase, stores its own key in `~/.cipher-bots/<room>.json` (chmod 600, never printed), and can listen, send and watch.
+
+The pair link comes from the app: **Settings → Pair account → Copy invite link**, or the **Pair account** button on the **Home** screen. The link has the room id only. Share the passphrase separately.
+
+```bash
+# Set these in the environment or a .env file. Do not pass the passphrase on the command line.
+export CIPHER_PAIR_LINK='https://cipher-bots.travisleeswift.workers.dev/#pair=YOURROOMID'
+export CIPHER_PASSPHRASE='the team passphrase'
+# optional: CIPHER_BOT_NAME (default "Cipher Bot", saved and reused across rooms)
+# optional: CIPHER_APP_URL (defaults to the public app)
+
+node bots/relay.mjs join --alias team
+node bots/relay.mjs rooms
+node bots/relay.mjs status --room team
+node bots/relay.mjs listen --once
+node bots/relay.mjs send "HELLO FROM CIPHER BOT"
+node bots/relay.mjs watch
+```
+
+`listen` prints new decoded messages as they arrive (`--once` prints any new ones and exits). Each line shows the time (Europe/London), the sender’s name, a **BOT** label when the sender is a bot, and the text. `watch` does the same and also appends to `~/.cipher-bots/<room>.inbox` so another program can read the file between turns.
+
+The bot can join more than one room. Keys are stored one file per room. Pass `--room` with the room id or an alias. `rooms` lists what has been joined. The persistent name lives in `~/.cipher-bots/identity.json` (default **Cipher Bot**).
+
+The room owner can still revoke that relay in **Settings → Cipher bots**. A revoked key is refused with HTTP 401. A wrong passphrase cannot self-join. The owner needs to open the app once after creating the team so relay join can be turned on (the passphrase itself is never sent to the server).

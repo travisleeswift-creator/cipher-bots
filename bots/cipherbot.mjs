@@ -26,6 +26,7 @@ export function createCipherBot(opts) {
   const pass = String(opts.passphrase || '');
   const name = String(opts.name || 'CipherBot').slice(0, 24);
   const pollMs = opts.pollMs || 3000;
+  const autoReply = opts.autoReply !== false;
   if (!/^[a-z0-9]{10}$/.test(room)) throw new Error('Room id must be 10 letters and digits.');
   if (!key) throw new Error('Bot key required.');
 
@@ -34,7 +35,7 @@ export function createCipherBot(opts) {
   const emit = (fn, ev) => { try { fn && fn(ev); } catch {} };
   const event = (ev) => emit(opts.onEvent, ev);
 
-  let since = 0, timer = null, running = false, inbox = [];
+  let since = Number(opts.since) || 0, timer = null, running = false, inbox = [];
   const headers = () => ({ authorization: 'Bearer ' + key, 'content-type': 'application/json' });
 
   async function api(method, path, body) {
@@ -80,7 +81,7 @@ export function createCipherBot(opts) {
       inbox.push(rec); inbox = inbox.slice(-50);
       out.push(rec);
       for (const fn of listeners) await fn(rec);
-      if (!error && decoded && shouldAutoReply(decoded.msg || decoded.title || '', { bot: !!m.bot })) {
+      if (autoReply && !error && decoded && shouldAutoReply(decoded.msg || decoded.title || '', { bot: !!m.bot })) {
         const st = await status().catch(() => ({}));
         const { reply } = scriptedReply(decoded.msg || decoded.title || '', { ...st, name });
         try { await send(reply, { title: 'CipherBot reply' }); } catch { event({ type: 'reply-failed' }); }
@@ -116,7 +117,9 @@ export function createCipherBot(opts) {
   return {
     start, stop, send, join, ping, status, pollOnce,
     onMessage(fn) { listeners.push(fn); return () => { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); }; },
+    onEvent(fn) { const prev = opts.onEvent; opts.onEvent = (ev) => { try { prev && prev(ev); } catch {} try { fn && fn(ev); } catch {} }; },
     inbox: () => inbox.slice(),
+    since: () => since,
     hook: {
       send: (text, opt) => send(text, opt),
       onMessage: (fn) => { listeners.push(fn); },

@@ -19,3 +19,14 @@ await ok('parseCommand', () => { assert.equal(C.parseCommand('Volume 50').arg, 5
 console.log(n + ' checks passed');
 await ok('mic pitch -> letter note for every table note', () => { for (const m of C.LETTER_MIDI) { const sr = 48000, f = C.freq(m), b = new Float32Array(2048); for (let i = 0; i < 2048; i++) b[i] = 0.3 * Math.sin(2 * Math.PI * f * i / sr); assert.equal(C.nearestLetterMidi(C.detectPitch(b, sr)), m, C.noteName(m)); } });
 console.log('pitch ok');
+
+await ok('join material signs and verifies; wrong pass cannot unwrap', async () => {
+  const mat = await C.makeJoinMaterial('team-pass-one');
+  assert.equal(mat.alg, 'ECDSA-P256');
+  assert(mat.wrapped.startsWith('CBj1.'));
+  assert(!mat.publicJwk.d);
+  const sig = await C.signJoinProof(mat.wrapped, 'team-pass-one', 'abcdefghij', 'nonce-1', 'Cipher Bot');
+  assert.equal(await C.verifyJoinProof(mat.publicJwk, 'abcdefghij', 'nonce-1', 'Cipher Bot', sig), true);
+  assert.equal(await C.verifyJoinProof(mat.publicJwk, 'abcdefghij', 'nonce-1', 'Other', sig), false);
+  await assert.rejects(C.signJoinProof(mat.wrapped, 'wrong-pass-xx', 'abcdefghij', 'nonce-1', 'Cipher Bot'), /Can't open/);
+});
