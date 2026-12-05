@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CipherSync V.2 · GT Cipher</title>
+<meta name="theme-color" content="#1A1A1A">
+<meta name="description" content="Music-only secret messaging. Messages hidden in notes, locked with a team passphrase.">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="CipherSync">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div id="app" aria-live="off">
+  <header id="top"></header>
+  <main id="screen"></main>
+  <section id="cmdwrap">
+    <div id="log" aria-live="polite"></div>
+    <form id="cmdform" autocomplete="off">
+      <input id="cmd" type="text" placeholder="Command or paste code" aria-label="Command bar" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send">
+      <button type="submit" aria-label="Send command">Go</button>
+    </form>
+  </section>
+  <nav id="tabs"></nav>
+</div>
+<div id="setup" hidden></div>
+<div id="modal" hidden></div>
+<input type="file" id="midifile" accept=".mid,.midi,audio/midi" hidden>
+<noscript>CipherSync needs JavaScript.</noscript>
+<script src="/app.js"></script>
+</body>
+</html>

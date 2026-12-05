@@ -1,0 +1,9 @@
+node_modules
+.wrangler
+.env
+.env.*
+.dev.vars
+*.pem
+shots
+tests/e2e-last-run.log
+.DS_Store
