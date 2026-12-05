@@ -1,0 +1,16 @@
+# Existing preview worker — do not deploy this file unless you mean to update
+# https://gt-cipher-v2-preview.travisleeswift.workers.dev
+# The public worker is configured in wrangler.toml (cipher-bots).
+name = "gt-cipher-v2-preview"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+not_found_handling = "single-page-application"
+
+[[kv_namespaces]]
+binding = "GT_V2_ROOMS"
+id = "adb5f1457e364898981c03481ec1f0d3"

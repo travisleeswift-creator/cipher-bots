@@ -1,4 +1,4 @@
-name = "gt-cipher-v2-preview"
+name = "cipher-bots"
 main = "worker.js"
 compatibility_date = "2026-11-01"
 
@@ -9,5 +9,5 @@ run_worker_first = ["/api/*"]
 not_found_handling = "single-page-application"
 
 [[kv_namespaces]]
-binding = "GT_V2_ROOMS"
-id = "adb5f1457e364898981c03481ec1f0d3"
+binding = "CIPHER_BOTS_ROOMS"
+id = "85ed4f04e22944c89c6c4bf0cd93230e"

@@ -5,7 +5,7 @@ A small reference client so a bot can sit in a team room, send and receive the s
 ## How a bot connects
 
 1. In the app, the room owner opens Settings → Cipher bots, names the bot and creates a key (shown once).
-2. Run: `node bots/run.mjs --url https://gt-cipher-v2-preview.travisleeswift.workers.dev --room <room-id> --key "$CIPHER_BOT_KEY" --pass "$CIPHER_PASS" --name Alpha`
+2. Run: `node bots/run.mjs --url https://cipher-bots.travisleeswift.workers.dev --room <room-id> --key "$CIPHER_BOT_KEY" --pass "$CIPHER_PASS" --name Alpha`
 
 The key is a `csb2.` token. Pass it in an environment variable, not in a chat or a git commit. A revoked key is refused with HTTP 401.
 

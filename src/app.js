@@ -3,7 +3,7 @@ import { createCipherBot } from '../bots/cipherbot.mjs';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const LS = 'ciphersync.v2';
+const LS = 'cipherbots.v1';
 const load = () => { try { return JSON.parse(localStorage.getItem(LS)) || {}; } catch { return {}; } };
 const saved = load();
 const S = {
@@ -570,10 +570,10 @@ async function revokeBot(id) {
 }
 function saveInBots() {
   const rows = S.inBots.map((b) => ({ id: b.id, name: b.name, key: b.key }));
-  try { sessionStorage.setItem('ciphersync.v2.inbots', JSON.stringify(rows)); } catch {}
+  try { sessionStorage.setItem('cipherbots.v1.inbots', JSON.stringify(rows)); } catch {}
 }
 function loadInBotKeys() {
-  try { return JSON.parse(sessionStorage.getItem('ciphersync.v2.inbots') || '[]'); } catch { return []; }
+  try { return JSON.parse(sessionStorage.getItem('cipherbots.v1.inbots') || '[]'); } catch { return []; }
 }
 async function startInAppBot(rec) {
   if (!S.pass || !S.st.room) return null;
@@ -590,7 +590,7 @@ async function startInAppBot(rec) {
 function stopInAppBots() {
   for (const b of S.inBots) try { b.bot.stop(); } catch {}
   S.inBots = [];
-  try { sessionStorage.removeItem('ciphersync.v2.inbots'); } catch {}
+  try { sessionStorage.removeItem('cipherbots.v1.inbots'); } catch {}
 }
 async function resumeInAppBots() {
   if (!S.pass || !S.st.room) return;
@@ -626,7 +626,6 @@ let wizPass = '';
 function openSetup(step, joinId) {
   S.wiz = step || 1;
   if (joinId) { S.wizJoin = true; S.st.pendingJoin = joinId; }
-  if (!wizPass) wizPass = suggestPass();
   renderSetup();
 }
 function closeSetup() { const el = $('#setup'); if (el) { el.hidden = true; el.innerHTML = ''; } $('#app').classList.remove('setup-on'); }
@@ -649,8 +648,9 @@ function renderSetup() {
     <div class="field"><label>Or pair with an existing room</label><div class="row"><input type="text" id="wiz-join" maxlength="10" autocapitalize="off" value="${esc(joinId)}" placeholder="10-character room id"><button data-wiz="join">Pair</button></div></div>
     <div class="row"><button data-wiz="back1">Back</button></div>`;
   const step3 = `<div class="stepn">STEP 3 OF 3</div><div class="big">Set the team passphrase</div>
-    <div class="small">This locks every code. Share it in person, never in the invite link. It stays on this phone and is never sent to the server. You can use the one already filled in, or type your own (at least 4 characters).</div>
-    <div class="field"><label>Passphrase</label><input type="text" id="wiz-pass" value="${esc(wizPass)}" autocomplete="off" autocapitalize="off"></div>
+    <div class="small">${S.wizJoin ? 'Type the passphrase your teammate told you. It is not in the invite link. It stays on this phone and is never sent to the server (at least 4 characters).' : 'Choose a new passphrase for this team. Do not use one from a guide or a demo. Share it only with your team, never in the invite link. It stays on this phone and is never sent to the server (at least 4 characters).'}</div>
+    <div class="field"><label>Passphrase</label><input type="password" id="wiz-pass" value="" autocomplete="new-password" autocapitalize="off" placeholder="${S.wizJoin ? 'The passphrase you were told' : 'Type a new passphrase'}"></div>
+    ${S.wizJoin ? '' : '<div class="row"><button type="button" data-wiz="genpass">Make one for me</button></div>'}
     <div class="row"><button class="pri" data-wiz="start">Start</button></div>
     <div class="row"><button data-wiz="back2">Back</button></div>`;
   el.innerHTML = `<img class="wiz-art" src="/icon.svg" alt="" width="100" height="100"><div class="hero"><div class="sub">CipherSync V.2</div></div>${S.wiz === 1 ? step1 : S.wiz === 2 ? step2 : step3}`;
@@ -660,8 +660,9 @@ document.addEventListener('click', async (e) => {
   const a = w.dataset.wiz;
   if (a === 'to2') { const v = ($('#wiz-name')?.value || '').trim() || 'Me'; S.st.name = v.slice(0, 24); S.loggedIn = true; persist(); S.wiz = 2; renderSetup(); return; }
   if (a === 'back1') { S.wiz = 1; renderSetup(); return; }
-  if (a === 'back2') { S.wiz = 2; renderSetup(); return; }
-  if (a === 'create') { S.wizJoin = false; S.st.pendingJoin = ''; S.wiz = 3; renderSetup(); return; }
+  if (a === 'back2') { S.wiz = 2; wizPass = ''; renderSetup(); return; }
+  if (a === 'genpass') { const el = $('#wiz-pass'); if (el) { el.type = 'text'; el.value = suggestPass(); el.focus(); el.select(); } return; }
+  if (a === 'create') { S.wizJoin = false; S.st.pendingJoin = ''; wizPass = ''; S.wiz = 3; renderSetup(); return; }
   if (a === 'join') { const v = ($('#wiz-join')?.value || '').trim().toLowerCase(); if (!/^[a-z0-9]{10}$/.test(v)) { const box = $('#wiz-join'); if (box) box.setAttribute('placeholder', 'Need a 10-character room id'); return; } S.wizJoin = true; S.st.pendingJoin = v; S.wiz = 3; renderSetup(); return; }
   if (a === 'start') {
     const pass = ($('#wiz-pass')?.value || '').trim();

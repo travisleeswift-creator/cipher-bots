@@ -4,6 +4,7 @@ const MAX_CODE = 8192, KEEP = 20, LIMIT = 30, MAX_BOTS = 8;
 const ONLINE_PERSON_MS = 30000, ONLINE_BOT_MS = 90000;
 const WRITE_PERSON = 20000, WRITE_BOT = 60000;
 const hits = new Map();
+const roomsKV = (env) => env.CIPHER_BOTS_ROOMS || env.GT_V2_ROOMS;
 
 const json = (o, status = 200, extra = {}) => new Response(JSON.stringify(o), {
   status,
@@ -38,9 +39,9 @@ function same(a, b) {
 const isOwnerTok = (t) => /^cso2\.[A-Za-z0-9_-]{32,}$/.test(t);
 const isBotTok = (t) => /^csb2\.[A-Za-z0-9_-]{32,}$/.test(t);
 
-async function loadMeta(env, room) { return (await env.GT_V2_ROOMS.get('b:' + room, 'json')) || { ownerHash: '', bots: [] }; }
+async function loadMeta(env, room) { return (await roomsKV(env).get('b:' + room, 'json')) || { ownerHash: '', bots: [] }; }
 async function saveMeta(env, room, meta) {
-  await env.GT_V2_ROOMS.put('b:' + room, JSON.stringify({ ownerHash: meta.ownerHash, bots: meta.bots }), { expirationTtl: 30 * 86400 });
+  await roomsKV(env).put('b:' + room, JSON.stringify({ ownerHash: meta.ownerHash, bots: meta.bots }), { expirationTtl: 30 * 86400 });
 }
 async function requireOwner(req, env, room) {
   const tok = bearer(req);
@@ -151,7 +152,7 @@ export default {
 
       const markPresence = async () => {
         const key = 'p:' + room, now = Date.now();
-        let doc = (await env.GT_V2_ROOMS.get(key, 'json')) || {}, degraded = false;
+        let doc = (await roomsKV(env).get(key, 'json')) || {}, degraded = false;
         const mine = doc[botDev];
         if (!mine || now - mine.t >= WRITE_BOT || mine.n !== bot.name) {
           doc[botDev] = { t: now, n: bot.name, bot: true };
@@ -159,7 +160,7 @@ export default {
             const w = doc[k].bot ? 180000 : 120000;
             if (now - doc[k].t > w) delete doc[k];
           }
-          try { await env.GT_V2_ROOMS.put(key, JSON.stringify(doc), { expirationTtl: 300 }); } catch { degraded = true; }
+          try { await roomsKV(env).put(key, JSON.stringify(doc), { expirationTtl: 300 }); } catch { degraded = true; }
         } else {
           // cheap path: no KV write
         }
@@ -169,22 +170,22 @@ export default {
 
       if ((sub === 'join' || sub === 'ping') && req.method === 'POST') return json(await markPresence());
       if (sub === 'status' && req.method === 'GET') {
-        const doc = (await env.GT_V2_ROOMS.get('p:' + room, 'json')) || {};
+        const doc = (await roomsKV(env).get('p:' + room, 'json')) || {};
         return json(presenceCounts(doc, Date.now()));
       }
       if (sub === 'msg' && req.method === 'POST') {
         const code = String(body.code || '');
         if (!code.startsWith('GTv2.') || code.length > MAX_CODE || !/^[A-Za-z0-9_.\-]+$/.test(code)) return json({ error: 'not a CipherSync code' }, 400);
-        const key = 'm:' + room; const list = (await env.GT_V2_ROOMS.get(key, 'json')) || [];
+        const key = 'm:' + room; const list = (await roomsKV(env).get(key, 'json')) || [];
         const ts = Math.max(Date.now(), (list.length ? list[list.length - 1].ts : 0) + 1);
         list.push({ code, from: bot.name, to: clean(body.to || 'all', 30), d: botDev, cts: Number(body.ts) || 0, ts, bot: true });
         while (list.length > KEEP) list.shift();
-        await env.GT_V2_ROOMS.put(key, JSON.stringify(list), { expirationTtl: 7 * 86400 });
+        await roomsKV(env).put(key, JSON.stringify(list), { expirationTtl: 7 * 86400 });
         return json({ ok: true, ts });
       }
       if (sub === 'msg' && req.method === 'GET') {
         const since = Number(url.searchParams.get('since')) || 0;
-        const list = (await env.GT_V2_ROOMS.get('m:' + room, 'json')) || [];
+        const list = (await roomsKV(env).get('m:' + room, 'json')) || [];
         return json({ msgs: list.filter((x) => x.ts > since), now: Date.now() });
       }
       return json({ error: 'method not allowed' }, 405);
@@ -197,21 +198,21 @@ export default {
     if (route === 'msg' && req.method === 'POST') {
       const code = String(body.code || '');
       if (!code.startsWith('GTv2.') || code.length > MAX_CODE || !/^[A-Za-z0-9_.\-]+$/.test(code)) return json({ error: 'not a CipherSync code' }, 400);
-      const key = 'm:' + room; const list = (await env.GT_V2_ROOMS.get(key, 'json')) || [];
+      const key = 'm:' + room; const list = (await roomsKV(env).get(key, 'json')) || [];
       const ts = Math.max(Date.now(), (list.length ? list[list.length - 1].ts : 0) + 1);
       list.push({ code, from: clean(body.from, 30), to: clean(body.to || 'all', 30), d: dev, cts: Number(body.ts) || 0, ts, bot: false });
       while (list.length > KEEP) list.shift();
-      await env.GT_V2_ROOMS.put(key, JSON.stringify(list), { expirationTtl: 7 * 86400 });
+      await roomsKV(env).put(key, JSON.stringify(list), { expirationTtl: 7 * 86400 });
       return json({ ok: true, ts });
     }
     if (route === 'msg' && req.method === 'GET') {
       const since = Number(url.searchParams.get('since')) || 0;
-      const list = (await env.GT_V2_ROOMS.get('m:' + room, 'json')) || [];
+      const list = (await roomsKV(env).get('m:' + room, 'json')) || [];
       return json({ msgs: list.filter((x) => x.ts > since), now: Date.now() });
     }
     if (route === 'ping' && req.method === 'POST') {
       const key = 'p:' + room; const now = Date.now(); const id = clean(body.device, 40) || dev;
-      let doc = (await env.GT_V2_ROOMS.get(key, 'json')) || {}; let degraded = false;
+      let doc = (await roomsKV(env).get(key, 'json')) || {}; let degraded = false;
       const name = clean(body.name, 30);
       const mine = doc[id];
       // humans cannot mark themselves as bots
@@ -221,12 +222,12 @@ export default {
           const w = doc[k].bot ? 180000 : 120000;
           if (now - doc[k].t > w) delete doc[k];
         }
-        try { await env.GT_V2_ROOMS.put(key, JSON.stringify(doc), { expirationTtl: 300 }); } catch { degraded = true; }
+        try { await roomsKV(env).put(key, JSON.stringify(doc), { expirationTtl: 300 }); } catch { degraded = true; }
       }
       return json({ ...presenceCounts(doc, now), degraded });
     }
     if (route === 'status' && req.method === 'GET') {
-      const doc = (await env.GT_V2_ROOMS.get('p:' + room, 'json')) || {};
+      const doc = (await roomsKV(env).get('p:' + room, 'json')) || {};
       return json(presenceCounts(doc, Date.now()));
     }
     return json({ error: 'method not allowed' }, 405);
