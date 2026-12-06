@@ -86,6 +86,15 @@ export async function encryptSong(song, pass) {
   const out = new Uint8Array(1 + 16 + 12 + ct.length); out[0] = 2; out.set(salt, 1); out.set(iv, 17); out.set(ct, 29);
   return CODE_PREFIX + b64uEnc(out);
 }
+export async function encryptBox(extra, pass) {
+  const payload = { v: 2, t: extra.t || '', m: normalizeMessage(extra.m || 'HANGMAN'), a: extra.a || '', g: extra.g || '' };
+  if (extra.hm) payload.hm = extra.hm;
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveKey(pass, salt, ['encrypt']);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(payload))));
+  const out = new Uint8Array(1 + 16 + 12 + ct.length); out[0] = 2; out.set(salt, 1); out.set(iv, 17); out.set(ct, 29);
+  return CODE_PREFIX + b64uEnc(out);
+}
 export class CodeError extends Error {}
 export function extractCode(text) {
   const t = String(text || '').trim();
@@ -102,7 +111,7 @@ export async function decryptCode(code, pass) {
     const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.slice(17, 29) }, key, bytes.slice(29));
     const p = JSON.parse(new TextDecoder().decode(pt));
     if (p.v !== 2 || typeof p.m !== 'string') throw 0;
-    return { title: p.t || 'Untitled', msg: normalizeMessage(p.m), artist: p.a || '', genre: p.g || '', preview: !!p.p };
+    return { title: p.t || 'Untitled', msg: normalizeMessage(p.m), artist: p.a || '', genre: p.g || '', preview: !!p.p, hm: p.hm || null };
   } catch { throw new CodeError("Can't open this code."); }
 }
 
@@ -257,9 +266,14 @@ export function parseCommand(raw) {
     'clear screen': 'clear', reload: 'reload', about: 'about', version: 'version', update: 'update', 'bug report': 'bug', feedback: 'feedback', 'send to all': 'sendall',
     'send to specific user': 'sendto', 'group mode': 'group', 'private mode': 'private', 'dark mode': 'dark', 'light mode': 'light', 'high contrast': 'hc', 'normal theme': 'normal',
     'enable recording': 'rec-on', 'disable recording': 'rec-off', 'enable sync': 'sync-on', 'disable sync': 'sync-off', 'save song': 'save', 'load song': 'load', 'delete song': 'delete',
-    'rename song': 'rename', 'search library': 'search', 'filter by genre': 'genre', 'filter by artist': 'artist', logout: 'logout', login: 'login' };
+    'rename song': 'rename', 'search library': 'search', 'filter by genre': 'genre', 'filter by artist': 'artist', logout: 'logout', login: 'login',
+    'hangman cipher': 'hangman', 'new hangman game': 'hangman-new', restart: 'hangman-new', 'restart hangman': 'hangman-new',
+    'give up': 'hangman-giveup', 'lives left': 'hangman-lives', 'hangman status': 'hangman-status', status: 'hangman-status',
+    win: 'hangman-win', lose: 'hangman-lose' };
   if (simple[l]) return { cmd: simple[l] };
   let a;
+  if ((a = arg(/^guess\s+([a-z0-9])$/i)) !== null) return { cmd: 'hangman-guess', arg: a.toUpperCase() };
+  if (l === 'guess') return { cmd: 'hangman-guess', arg: '' };
   if ((a = arg(/^volume\s+(\d{1,3})\s*%?$/i)) !== null) return { cmd: 'volume', arg: Math.max(0, Math.min(100, Number(a))) };
   if ((a = arg(/^bug report\s+(.+)$/i)) !== null) return { cmd: 'bug', arg: a };
   if ((a = arg(/^feedback\s+(.+)$/i)) !== null) return { cmd: 'feedback', arg: a };

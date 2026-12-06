@@ -1,5 +1,6 @@
 import * as C from './core.js';
 import { createCipherBot } from '../bots/cipherbot.mjs';
+import * as HM from './hangman.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -14,6 +15,7 @@ const S = {
   st: Object.assign({ mute: false, volume: 80, sync: true, mode: 'group', theme: 'dark', recEnabled: true, name: '', room: '', bugs: [], feedback: [], setupDone: false, ownerKey: '', ownerRoom: '' }, saved.st || {}),
   lib: saved.lib || [], filter: { q: '', genre: '', artist: '' }, loggedIn: true,
   feed: [], bots: [], fromBot: false, fromName: '', inBots: [], wiz: 1, wizJoin: false, addingBot: false, joinPublished: false,
+  hangmanOpen: false, hangman: null, hangmanBag: { game: null }, hangmanTogether: false,
 };
 const persist = () => localStorage.setItem(LS, JSON.stringify({ deviceId: S.deviceId, st: S.st, lib: S.lib }));
 const myName = () => S.st.name || 'Me';
@@ -44,7 +46,7 @@ function applyPresence(r) {
   S.names = r.names || S.members.map((m) => m.name).filter(Boolean);
   S.degraded = !!r.degraded;
 }
-const tokens = () => C.songTokens(S.song);
+const tokens = () => (S.hangmanOpen && S.hangman ? HM.hangmanTokens(S.hangman) : C.songTokens(S.song));
 const sig = () => [S.song.title, S.song.msg, S.song.preview, S.song.artist, S.song.genre].join('|');
 
 // ---------- reply log
@@ -80,7 +82,7 @@ function play({ maxMs = Infinity, revealAll = false } = {}) {
   const step = () => {
     if (run !== playRun) return;
     if (i >= toks.length || performance.now() - t0 >= maxMs) { S.playing = false; setActive(-1); syncPlayButtons(); document.querySelectorAll('#staff .lt').forEach((e, k) => e.classList.toggle('show', k < i || revealAll || maxMs === Infinity)); return; }
-    const t = toks[i]; setActive(i); revealLetter(i); tone(t.midi); i++; playTimer = setTimeout(step, STEP_MS);
+    const t = toks[i]; setActive(i); revealLetter(i); if (!(S.hangmanOpen && t.revealed === false)) tone(t.midi); i++; playTimer = setTimeout(step, STEP_MS);
   };
   step(); return true;
 }
@@ -148,6 +150,7 @@ const CHIP_GROUPS = [
     ['Record', 'Start a new message.'],
     ['Share', 'Send the encrypted link to the team.'],
     ['Help', 'Show which screen you are on.'],
+    ['Hangman Cipher', 'Play Hangman with letters under the notes. 5 lives.'],
     ['Sync Status', 'How many people and bots are in the room.'],
   ]],
   ['Play', [
@@ -158,6 +161,11 @@ const CHIP_GROUPS = [
     ['Preview Only', 'Play the first 10 seconds.'],
     ['Full Message', 'Show the whole decoded message.'],
     ['New Song', 'Clear the staff and start again.'],
+    ['Hangman Cipher', 'Play Hangman with letters under the notes. 5 lives.'],
+    ['New Hangman Game', 'Start this Hangman puzzle again with 5 lives.'],
+    ['Give Up', 'End Hangman and show the full message.'],
+    ['Status', 'Lives left, letters guessed, and the current pattern.'],
+    ['Lives Left', 'How many Hangman lives remain.'],
   ]],
   ['Share', [
     ['Share', 'Send the link to the team.'],
@@ -229,7 +237,7 @@ function botCard() {
 function screenHome() {
   return `<div class="hero">${JELLY}<div class="big">${esc(S.song.title)}</div><div class="sub">Music-only secret messaging · V.2</div></div>
   <div class="row">${btn('record', 'Record', 'pri')}${btn('play', 'Play')}${btn('share', 'Share')}</div>
-  <div class="row">${btn('go-3', 'Library')}${btn('go-4', 'Settings')}${btn('help', 'Help')}</div>
+  <div class="row">${btn('hangman', 'Hangman Cipher', 'pri')}${btn('go-3', 'Library')}${btn('go-4', 'Settings')}${btn('help', 'Help')}</div>
   <div class="card"><h3>Team room</h3>${S.st.room ? `<div>Room <b>${esc(S.st.room)}</b></div><div class="small">${syncActive() ? `${esc(onlineLabel())}${S.members.length ? '. ' + S.members.map((m) => (m.bot ? 'BOT ' : '') + m.name).filter((n) => n.trim() !== 'BOT').join(', ') : ''}.` : 'Sync is off.'}</div><div class="row">${btn('copy-invite', 'Pair account')}${btn('go-4', 'Settings')}</div>` : `<div class="small">No team yet. Open Settings or the setup steps to create or join a room.</div>`}</div>
   ${S.feed.length ? `<div class="card"><h3>Team feed</h3><ul class="feed">${S.feed.slice(0, 8).map((f) => `<li>${f.bot ? '<span class="badge">BOT</span>' : ''}<span>${esc(f.from || 'team')} · ${esc(f.title || 'New message')}</span><span class="when">${esc(f.when || '')}</span></li>`).join('')}</ul></div>` : ''}
   <div class="card"><h3>How it works</h3><div class="small">Type or play a message. Stop makes an encrypted code. Your team opens it with the same passphrase and sees the letters under the notes.</div></div>`;
@@ -237,7 +245,11 @@ function screenHome() {
 function screenPlay() {
   const keys = C.LETTER_MIDI.map((m) => `<button data-key="${m}" class="${C.isSharp(m) ? 'blk' : ''}">${C.noteName(m).replace('#', '♯')}</button>`).join('');
   const dkeys = C.DIGIT_MIDI.map((m) => `<button data-key="${m}" class="blk">${C.noteName(m).replace('#', '♯')}<small>low</small></button>`).join('');
+  const asHangman = S.song && S.song.msg ? `<div class="row">${btn('hangman-current', 'Play as Hangman')}</div>` : '';
+  if (S.hangmanOpen && S.hangman) return hangmanScreen();
   return `${S.fromName ? `<div class="frombot">${S.fromBot ? '<span class="badge">BOT</span>' : ''}From ${esc(S.fromName)}</div>` : ''}
+  <div class="row">${btn('hangman', 'Hangman Cipher', 'pri')}</div>
+  ${asHangman}
   <div id="staffwrap">${staffSvg(tokens())}</div>
   <div class="now" id="now"></div>
   <div class="row" id="playbtns"></div>
@@ -246,6 +258,42 @@ function screenPlay() {
   <div class="card"><h3>Write a message</h3><div class="row"><input type="text" id="compose" maxlength="140" placeholder="Type, then Make notes" autocomplete="off">${btn('compose', 'Make notes', 'pri')}</div><div class="small">Letters A–Z, digits 0–9 and spaces. Anything else is dropped.</div></div>
   <div class="card"><h3>Tap keyboard ${S.recording ? '· recording' : ''}</h3><div class="small">${S.recording ? 'Each tap adds that note to the message.' : 'Practice mode: taps only play sounds. Press Record to capture.'}</div>
   <div class="keys">${keys}</div><div class="keys">${dkeys}${btn('rest', 'Rest', '', '')}${btn('back', '⌫')}</div><div class="small">Desktop keys: Z–M, A–L, Q–P play the 26 notes upward; 1–0 low digit notes; Space adds a rest.</div></div>`;
+}
+function hangmanScreen() {
+  const g = S.hangman;
+  const over = g.status !== 'playing';
+  const pat = HM.pattern(g);
+  const hearts = Array.from({ length: HM.HANGMAN_LIVES }, (_, i) => `<span class="hm-life${i < g.lives ? ' on' : ''}" aria-hidden="true"></span>`).join('');
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const keys = [...letters].map((L) => {
+    const used = g.guessed.includes(L);
+    const hit = used && g.secret.includes(L);
+    const cls = used ? (hit ? 'on' : 'miss') + (g.last === L ? ' last' : '') : '';
+    return `<button data-hm="${L}" class="${cls}" ${used || over ? 'disabled' : ''} aria-label="Guess ${L}">${L}</button>`;
+  }).join('');
+  const digitsNeeded = /[0-9]/.test(g.secret);
+  const dkeys = digitsNeeded ? '<div class="hm-keys">' + [...'0123456789'].map((L) => {
+    const used = g.guessed.includes(L);
+    const hit = used && g.secret.includes(L);
+    const cls = used ? (hit ? 'on' : 'miss') + (g.last === L ? ' last' : '') : '';
+    return `<button data-hm="${L}" class="${cls}" ${used || over ? 'disabled' : ''}>${L}</button>`;
+  }).join('') + '</div>' : '';
+  const banner = g.status === 'won' ? `<div class="hm-banner win">You win! Full message: ${esc(g.secret)}</div>`
+    : g.status === 'lost' ? `<div class="hm-banner lose">No lives left. Full message: ${esc(g.secret)}</div>`
+    : g.status === 'gaveup' ? `<div class="hm-banner lose">You gave up. Full message: ${esc(g.secret)}</div>` : '';
+  const together = syncActive() ? `<div class="sw"><span>Play together</span>${btn('hangman-together', S.hangmanTogether ? 'On' : 'Off', S.hangmanTogether ? 'on' : '')}</div>
+    <div class="small">When on, guesses are sent to the room as encrypted codes so a paired account sees the same letters. Default is off.</div>` : '';
+  return `<div class="card hm-card"><h3>Hangman Cipher</h3>
+    <div class="hm-lives" aria-label="${g.lives} lives left">${hearts}<span class="hm-lives-n">${g.lives} lives left</span></div>
+    <div class="hm-pattern" id="hm-pattern">${esc(pat)}</div>
+    ${banner}
+    <div class="row">${btn('hangman-play', 'Play melody')}${btn('hangman-new', 'New Hangman Game')}${btn('hangman-giveup', 'Give Up')}${btn('hangman-close', 'Close')}</div>
+    ${together}
+    <div class="small">Tap a letter or type it on the keyboard. Spaces are already shown. Only notes with revealed letters play a sound.</div>
+  </div>
+  <div class="card"><h3>Guess a letter</h3><div class="hm-keys" id="hm-keys">${keys}</div>${dkeys}</div>
+  <div id="staffwrap">${staffSvg(tokens(), true)}</div>
+  <div class="now" id="now"></div>`;
 }
 function syncPlayButtons() {
   const el = $('#playbtns'); if (!el) return;
@@ -291,7 +339,7 @@ function screenSettings() {
 }
 const SCREENS = [screenHome, screenPlay, screenShare, screenLibrary, screenSettings];
 function render() {
-  $('#screen').innerHTML = SCREENS[S.screen]() + chipsBlock(S.screen); renderTop(); renderTabs(); renderLog();
+  $('#screen').innerHTML = SCREENS[S.screen]() + (S.hangmanOpen ? '' : chipsBlock(S.screen)); renderTop(); renderTabs(); renderLog();
   if (S.screen === 1) syncPlayButtons();
   document.documentElement.dataset.theme = S.st.theme;
   document.querySelector('meta[name=theme-color]').content = { dark: '#1A1A1A', light: '#F5E9D3', hc: '#000000' }[S.st.theme];
@@ -387,6 +435,7 @@ async function processPending() {
   for (const m of list) {
     try {
       const r = await C.decryptCode(m.code, S.pass);
+      if (r.hm && r.hm.g) { applyRemoteHangmanGuess(r.hm.g); continue; }
       S.fromBot = !!m.bot; S.fromName = m.from || (m.bot ? 'CipherBot' : 'team');
       setSong({ title: r.title, msg: r.msg, artist: S.fromName, genre: r.genre || 'Music only', preview: r.preview });
       const when = new Date(m.ts || Date.now()).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' });
@@ -449,6 +498,41 @@ async function stopRecording() {
 let pendingSendTo = false;
 const clip = (s, n = 79) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
+function runHangmanCmd(cmd, arg, { share = false } = {}) {
+  const r = HM.handleHangmanCommand(cmd, arg, S.hangmanBag);
+  S.hangman = r.game || S.hangman;
+  const opens = cmd === 'hangman' || cmd === 'hangman-new' || cmd === 'hangman-guess' || cmd === 'hangman-giveup' || cmd === 'hangman-current';
+  if (opens || S.hangmanOpen) { S.hangmanOpen = true; if (S.screen !== 1) S.screen = 1; }
+  render();
+  if (share && r.kind && r.kind !== 'repeat' && r.kind !== 'need-letter' && arg) postHangmanGuess(arg);
+  return r.reply;
+}
+function openHangmanDefault() { return runHangmanCmd('hangman'); }
+function openHangmanFromSong() {
+  const preview = !!(S.song && S.song.preview);
+  const msg = preview ? C.PREVIEW_TITLE : (S.song && S.song.msg);
+  if (!msg) return openHangmanDefault();
+  const r = HM.startWithMessage(msg, { preview });
+  S.hangmanBag.game = r.game; S.hangman = r.game; S.hangmanOpen = true; go(1); return r.reply;
+}
+function applyRemoteHangmanGuess(letter) {
+  if (!S.hangmanBag) S.hangmanBag = { game: null };
+  if (!S.hangmanBag.game) S.hangmanBag.game = HM.createGame(C.PREVIEW_TITLE, { preview: true });
+  const r = HM.guessLetter(S.hangmanBag.game, letter);
+  S.hangmanBag.game = r.game; S.hangman = r.game; S.hangmanOpen = true;
+  if (S.screen === 1) render();
+  reply('Play together: ' + r.reply);
+}
+async function postHangmanGuess(letter) {
+  if (!S.hangmanTogether || !syncActive() || !S.pass) return;
+  const L = String(letter || '').toUpperCase().slice(0, 1);
+  if (!/^[A-Z0-9]$/.test(L)) return;
+  try {
+    const code = await C.encryptBox({ t: 'Hangman', m: 'HANGMAN', g: 'Hangman', hm: { g: L } }, S.pass);
+    await api('msg', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, from: myName(), to: 'all', ts: Date.now(), d: S.deviceId }) });
+  } catch { /* keep the local game even if the room write fails */ }
+}
+
 // ---------- the command runner (spec 3.5)
 async function run(raw) {
   const text = raw.trim(); if (!text) return;
@@ -503,6 +587,14 @@ async function run(raw) {
     case 'artist': S.filter.artist = c.arg || ''; go(3); r = c.arg ? 'Filter applied.' : 'Filter cleared.'; break;
     case 'logout': stopPlay(); micStop(); S.recording = false; S.pass = ''; S.code = ''; S.codeSig = ''; S.loggedIn = false; restartSync(); render(); r = 'Logged out. App ready for new session.'; break;
     case 'login': if (c.arg) { S.st.name = c.arg.slice(0, 24); persist(); } S.loggedIn = true; restartSync(); render(); r = `Logged in as ${myName()}. Ready.`; break;
+    case 'hangman': r = runHangmanCmd('hangman'); break;
+    case 'hangman-new': r = runHangmanCmd('hangman-new'); break;
+    case 'hangman-guess': r = runHangmanCmd('hangman-guess', c.arg, { share: true }); break;
+    case 'hangman-giveup': r = runHangmanCmd('hangman-giveup'); break;
+    case 'hangman-status': r = runHangmanCmd('hangman-status'); break;
+    case 'hangman-lives': r = runHangmanCmd('hangman-lives'); break;
+    case 'hangman-win': r = runHangmanCmd('hangman-win'); break;
+    case 'hangman-lose': r = runHangmanCmd('hangman-lose'); break;
     default: r = 'Paste code or tap Record?';
   }
   if (r != null) reply(r);
@@ -526,7 +618,7 @@ async function doUpdate() {
 }
 function loadLib(s) { setSong({ title: s.title, msg: s.msg, artist: s.artist, genre: s.genre, preview: s.preview, id: s.id }, { go: 1 }); }
 function helpModal() {
-  modal(`<h2>5 states</h2>${C.STATES.map(([n, d], i) => `<div class="st ${i === S.screen ? 'cur' : ''}"><b>STATE ${i + 1}</b><span>${n} — ${d}</span></div>`).join('')}<div class="small" style="margin:8px 0">Type commands like Record, Stop, Share, Mute, Volume 50, Dark Mode, Sync Status. Paste a code to open it.</div><div class="row"><button class="pri" data-m="ok">Close</button></div>`).onclick = (e) => { if (e.target.closest('[data-m]') || e.target.id === 'modal') closeModal(); };
+  modal(`<h2>5 states</h2>${C.STATES.map(([n, d], i) => `<div class="st ${i === S.screen ? 'cur' : ''}"><b>STATE ${i + 1}</b><span>${n} — ${d}</span></div>`).join('')}<div class="small" style="margin:8px 0">Type commands like Record, Stop, Share, Hangman Cipher, Guess A, Mute, Volume 50, Dark Mode, Sync Status. Paste a code to open it.</div><div class="row"><button class="pri" data-m="ok">Close</button></div>`).onclick = (e) => { if (e.target.closest('[data-m]') || e.target.id === 'modal') closeModal(); };
 }
 
 
@@ -805,6 +897,7 @@ document.addEventListener('click', async (e) => {
 document.addEventListener('click', async (e) => {
   const tab = e.target.closest('[data-go]'); if (tab) { go(Number(tab.dataset.go)); return; }
   const key = e.target.closest('[data-key]'); if (key) { const m = Number(key.dataset.key); tone(m); addChar(m); return; }
+  const hm = e.target.closest('[data-hm]'); if (hm) { return reply(runHangmanCmd('hangman-guess', hm.dataset.hm, { share: true })); }
   const chip = e.target.closest('[data-runcmd]'); if (chip && !e.target.closest('#modal')) { run(chip.dataset.runcmd); return; }
   const b = e.target.closest('[data-act]'); if (!b) return; const a = b.dataset.act; const id = b.closest('[data-id]')?.dataset.id;
   const cmd = { record: 'record', stop: 'stop', play: 'play', share: 'share', copy: 'copy code', export: 'export midi', import: 'import midi', sendall: 'send to all', sendto: 'send to specific user', preview: 'preview only', help: 'help', save: 'save song', new: 'new song', about: 'about', version: 'version', update: 'update', logout: 'logout' }[a];
@@ -847,6 +940,13 @@ document.addEventListener('click', async (e) => {
     case 'passphrase': { S.pass = ''; const p = await ensurePass('Set the passphrase for this session.'); render(); return reply(p ? 'Passphrase set for this session.' : null); }
     case 'bug': case 'feedback': return;
     case 'preview-literal': { go(1); S.song = { title: C.PREVIEW_TITLE, msg: C.PREVIEW_TITLE, preview: true, artist: 'CipherSync', genre: 'Music only', id: null }; render(); return play({ revealAll: false }); }
+    case 'hangman': return reply(openHangmanDefault());
+    case 'hangman-current': return reply(openHangmanFromSong());
+    case 'hangman-new': return run('New Hangman Game');
+    case 'hangman-giveup': return run('Give Up');
+    case 'hangman-play': return reply(play({ revealAll: true }) ? 'Playing the revealed notes…' : 'No notes to play yet.');
+    case 'hangman-close': S.hangmanOpen = false; render(); return reply('Hangman closed.');
+    case 'hangman-together': S.hangmanTogether = !S.hangmanTogether; render(); return reply(S.hangmanTogether ? 'Play together is on. Guesses go to the room encrypted.' : 'Play together is off.');
   }
 });
 document.addEventListener('input', (e) => {
@@ -858,7 +958,13 @@ $('#cmdform').addEventListener('submit', (e) => { e.preventDefault(); const v = 
 $('#midifile').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) importMidiFile(f); });
 const KEYROWS = 'zxcvbnmasdfghjklqwertyuiop'; const DKEYS = '1234567890';
 document.addEventListener('keydown', (e) => {
-  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || e.ctrlKey || e.metaKey || e.altKey || S.screen !== 1 || !$('#modal').hidden) return;
+  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || e.ctrlKey || e.metaKey || e.altKey || !$('#modal').hidden) return;
+  if (S.hangmanOpen) {
+    const L = e.key.length === 1 ? e.key.toUpperCase() : '';
+    if (/^[A-Z0-9]$/.test(L)) { e.preventDefault(); reply(runHangmanCmd('hangman-guess', L, { share: true })); }
+    return;
+  }
+  if (S.screen !== 1) return;
   const k = e.key.toLowerCase(); let m = null;
   if (KEYROWS.includes(k) && k.length === 1) m = C.LETTER_MIDI[KEYROWS.indexOf(k)]; else if (DKEYS.includes(k) && k.length === 1) m = C.DIGIT_MIDI[DKEYS.indexOf(k)]; else if (k === ' ') { e.preventDefault(); addRest(); return; } else if (k === 'backspace' && S.recording) { S.song.msg = S.song.msg.slice(0, -1); redrawStaff(); return; }
   if (m != null) { tone(m); addChar(m); }
@@ -893,5 +999,5 @@ function boot() {
     else if (!needsSetup()) resumeInAppBots();
   }
 }
-window.__cs = { S, run, C, addCipherBot, inviteUrl, onlineLabel };
+window.__cs = { S, run, C, HM, addCipherBot, inviteUrl, onlineLabel };
 boot();

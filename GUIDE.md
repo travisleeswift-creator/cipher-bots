@@ -75,6 +75,7 @@ You can tap a command on each screen, or type it in the bar at the bottom. This 
 - **Record** — Start a new message.
 - **Share** — Send the encrypted link to the team.
 - **Help** — Show which screen you are on.
+- **Hangman Cipher** — Play Hangman with letters under the notes. 5 lives.
 - **Sync Status** — How many people and bots are in the room.
 
 **Play**
@@ -86,6 +87,11 @@ You can tap a command on each screen, or type it in the bar at the bottom. This 
 - **Preview Only** — Play the first 10 seconds.
 - **Full Message** — Show the whole decoded message.
 - **New Song** — Clear the staff and start again.
+- **Hangman Cipher** — Play Hangman with letters under the notes. 5 lives.
+- **New Hangman Game** — Start this Hangman puzzle again with 5 lives.
+- **Give Up** — End Hangman and show the full message.
+- **Status** — Lives left, letters guessed, and the current pattern.
+- **Lives Left** — How many Hangman lives remain.
 
 **Share**
 
@@ -112,7 +118,31 @@ You can tap a command on each screen, or type it in the bar at the bottom. This 
 - **Disable Sync** — Keep messages on this phone.
 - **Logout** — Clear the passphrase from memory.
 
-You can also type things like **Volume 50**, **About**, or **Version**. Tap **All commands** to see the grouped list.
+You can also type things like **Volume 50**, **About**, **Version**, **Hangman Cipher**, **Guess A**, **Give Up**, **Status**, or **Lives Left**. Tap **All commands** to see the grouped list.
+
+---
+
+## Hangman Cipher
+
+Hangman Cipher is a letter-guessing game on the same music staff as the rest of the app. You can open it from the **Hangman Cipher** button on Home or on the Play screen. It is a mode on Play — the five screens of the app stay the same.
+
+You start with **5 lives** and guess one letter at a time, on the on-screen A–Z keyboard or by typing on a computer keyboard (this works best on a laptop or desktop). Spaces in the message are already shown; you do not guess them.
+
+The staff shows the melody with only the letters you have found under their notes. Hidden letters appear as `_`. Tap **Play melody** to hear the partial tune: notes whose letters are still hidden stay silent.
+
+The default puzzle is the preview message **THE MIDNIGHT TRAIN TO GEORGIA**. After you have decoded a team message, you can also tap **Play as Hangman** on the Play screen to use that message as the puzzle.
+
+- When every letter is guessed, you **win** and the full message is shown.
+- A wrong letter costs a life. At **0 lives** you lose, and the full message is shown.
+- **New Hangman Game** (or **Restart**) starts the same puzzle again with 5 lives.
+- **Give Up** ends the game and shows the full message.
+- **Status** reports lives left, how many letters you have guessed, and the current pattern.
+- **Lives Left** reports only the lives remaining.
+- CipherBots in the room answer the same commands with the same wording.
+
+If you are in a paired room, an optional **Play together** switch (off by default) sends each guess to the room as an encrypted code, so another account in that room can see the same letters appear. It uses the ordinary 3-second room poll. Leave it off unless you want a shared game.
+
+---
 
 ---
 

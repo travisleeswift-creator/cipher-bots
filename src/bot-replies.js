@@ -1,5 +1,6 @@
 // Shared scripted replies for CipherBot and any hook that speaks the V.2 command list.
 import { parseCommand, PREVIEW_TITLE, STATES } from './core.js';
+import { HANGMAN_CMDS, handleHangmanCommand } from './hangman.js';
 
 const EXACT = {
   'preview-title': PREVIEW_TITLE,
@@ -45,6 +46,11 @@ export function scriptedReply(text, ctx = {}) {
   const parsed = parseCommand(text);
   const { cmd, arg } = parsed;
   let reply;
+  if (HANGMAN_CMDS.has(cmd)) {
+    if (!ctx.hangman || typeof ctx.hangman !== 'object') ctx.hangman = {};
+    const r = handleHangmanCommand(cmd, arg, ctx.hangman);
+    return { cmd, arg, reply: r.reply, auto: true, hangman: r.game };
+  }
   if (cmd === 'other') reply = 'Paste code or tap Record?';
   else if (cmd === 'volume') reply = `Volume set to ${arg}%.`;
   else if (cmd === 'help') {

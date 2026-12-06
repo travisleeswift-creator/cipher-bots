@@ -36,6 +36,7 @@ export function createCipherBot(opts) {
   const event = (ev) => emit(opts.onEvent, ev);
 
   let since = Number(opts.since) || 0, timer = null, running = false, inbox = [];
+  const hangmanBag = { game: null };
   const headers = () => ({ authorization: 'Bearer ' + key, 'content-type': 'application/json' });
 
   async function api(method, path, body) {
@@ -83,7 +84,7 @@ export function createCipherBot(opts) {
       for (const fn of listeners) await fn(rec);
       if (autoReply && !error && decoded && shouldAutoReply(decoded.msg || decoded.title || '', { bot: !!m.bot })) {
         const st = await status().catch(() => ({}));
-        const { reply } = scriptedReply(decoded.msg || decoded.title || '', { ...st, name });
+        const { reply } = scriptedReply(decoded.msg || decoded.title || '', { ...st, name, hangman: hangmanBag });
         try { await send(reply, { title: 'CipherBot reply' }); } catch { event({ type: 'reply-failed' }); }
       }
     }
